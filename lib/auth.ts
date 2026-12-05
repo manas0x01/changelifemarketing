@@ -62,7 +62,9 @@ declare module "next-auth/jwt" {
   }
 }
 
-async function send2FaEmail(toEmail: string, fullName: string, code: string): Promise<boolean> {
+// Returns null once the SMTP server accepts the mail, otherwise a short reason
+// for the server log and activity log. The reason must never contain secrets.
+async function send2FaEmail(toEmail: string, fullName: string, code: string): Promise<string | null> {
   const smtpHost = process.env.SMTP_HOST || process.env.EMAIL_SERVER_HOST;
   const smtpPort = parseInt(process.env.SMTP_PORT || process.env.EMAIL_SERVER_PORT || "587");
   const smtpUser = process.env.SMTP_USER || process.env.EMAIL_SERVER_USER;
@@ -99,14 +101,14 @@ async function send2FaEmail(toEmail: string, fullName: string, code: string): Pr
         `,
       });
       console.log(`📧 [2FA OTP] Email sent successfully to ${toEmail}`);
-      return true;
-    } catch (mailErr) {
+      return null;
+    } catch (mailErr: any) {
       console.error("❌ Failed to send 2FA OTP email via SMTP:", mailErr);
-      return false;
+      return `SMTP send failed (${mailErr?.code || "unknown error"}${mailErr?.responseCode ? ` ${mailErr.responseCode}` : ""})`;
     }
   } else {
-    console.warn("⚠️ SMTP credentials not configured. OTP for admin login:", code);
-    return false;
+    const missing = [!smtpHost && "SMTP_HOST", !smtpUser && "SMTP_USER", !smtpPass && "SMTP_PASS"].filter(Boolean);
+    return `Missing environment variables: ${missing.join(", ")}`;
   }
 }
 
@@ -193,13 +195,18 @@ export const authOptions: NextAuthOptions = {
                 { _id: user._id },
                 { $set: { twoFactorOtp: code, twoFactorOtpExpires } }
               );
-              const emailSent = await send2FaEmail(user.email || "", user.fullName || user.username, code);
-              await logActivity(user._id.toString(), user.username, "2FA OTP Sent", ip, userAgent, `2FA verification code sent to ${user.role}'s email`);
-              // If SMTP is not configured on this environment, embed the code in the error
-              // so the login page can display it directly to the admin
-              if (!emailSent) {
-                throw new Error(`2FA_REQUIRED:${code}`);
+              const mailError = await send2FaEmail(user.email || "", user.fullName || user.username, code);
+              if (mailError) {
+                console.error(`❌ [2FA OTP] Not sent: ${mailError}`);
+                await logActivity(user._id.toString(), user.username, "2FA OTP Send Failed", ip, userAgent, mailError);
+                // Never send the code to the browser in production: anyone who knew
+                // the password would get past 2FA. Local development may show it.
+                if (process.env.NODE_ENV === "development") {
+                  throw new Error(`2FA_REQUIRED:${code}`);
+                }
+                throw new Error("Could not email the 2FA code. Please check the server email settings.");
               }
+              await logActivity(user._id.toString(), user.username, "2FA OTP Sent", ip, userAgent, `2FA verification code sent to ${user.role}'s email`);
               throw new Error("2FA_REQUIRED");
             } else {
               if (

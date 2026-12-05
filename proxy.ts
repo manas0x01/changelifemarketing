@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getToken } from 'next-auth/jwt';
 import { jwtVerify } from 'jose';
 
 const JWT_SECRET = new TextEncoder().encode(
@@ -92,9 +93,19 @@ export async function proxy(request: NextRequest) {
 
   if (pathname.startsWith('/auth/login') || pathname.startsWith('/auth/forgotpassword')) {
     if (hasSessionCookie) {
-      const dashboardUrl = request.nextUrl.clone();
-      dashboardUrl.pathname = '/dashboard';
-      return NextResponse.redirect(dashboardUrl);
+      // null means the cookie is expired or unreadable: show the login page,
+      // otherwise that person is bounced away from it and can never sign in again.
+      const session = await getToken({
+        req: request,
+        secret: process.env.NEXTAUTH_SECRET,
+        secureCookie: request.cookies.has('__Secure-next-auth.session-token'),
+      });
+      if (session) {
+        const dashboardUrl = request.nextUrl.clone();
+        dashboardUrl.pathname =
+          session.role === 'admin' || session.role === 'sub-admin' ? '/clm-portal/dashboard' : '/dashboard';
+        return NextResponse.redirect(dashboardUrl);
+      }
     }
   }
 

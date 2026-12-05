@@ -999,9 +999,9 @@ export default function Login() {
 
                   {smtpFallbackOtp ? (
                     <div className="otp-fallback">
-                      <div className="otp-fallback-label">⚠️ Email not configured — Use this code</div>
+                      <div className="otp-fallback-label">⚠️ Development only — Email not sent</div>
                       <div className="otp-code">{smtpFallbackOtp}</div>
-                      <div className="otp-fallback-note">Configure SMTP in environment variables to receive codes by email.</div>
+                      <div className="otp-fallback-note">Check the server log for the SMTP error.</div>
                     </div>
                   ) : (
                     <div className="otp-info">
